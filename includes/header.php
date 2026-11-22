@@ -32,6 +32,9 @@ $flash = get_flash();
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="Tiketin — temukan dan pesan tiket event favoritmu secara mudah dan aman." />
     <title><?= htmlspecialchars($pageTitle) ?></title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap" />
     <?php $mainCssVer = @filemtime(__DIR__ . '/../assets/css/style.css') ?: time(); ?>
     <link rel="stylesheet" href="assets/css/style.css?v=<?= $mainCssVer ?>" />
     <?php foreach ($extraCss as $cssFile):
@@ -40,8 +43,6 @@ $flash = get_flash();
     ?>
         <link rel="stylesheet" href="assets/css/<?= htmlspecialchars($cssName) ?>?v=<?= $cssVer ?>" />
     <?php endforeach; ?>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js" defer></script>
-    <script src="assets/js/animation.js" defer></script>
 </head>
 <body<?= isset($bodyDataDashboard) ? ' data-dashboard="' . htmlspecialchars($bodyDataDashboard) . '"' : '' ?>>
     <header class="site-header">
@@ -70,7 +71,7 @@ $flash = get_flash();
                                     <?php if ($userAppStatus['status'] === 'pending'): ?>
                                         <p style="font-size:0.85rem;color:var(--muted);margin:6px 0;">Pengajuan organizer menunggu persetujuan.</p>
                                     <?php elseif ($userAppStatus['status'] === 'rejected'): ?>
-                                        <p style="font-size:0.85rem;color:#b91c1c;margin:6px 0;">Pengajuan ditolak: <?= htmlspecialchars($userAppStatus['reason']) ?></p>
+                                        <p style="font-size:0.85rem;color:#b91c1c;margin:6px 0;">Pengajuan ditolak: <?= htmlspecialchars((string)($userAppStatus['reason'] ?? ''), ENT_QUOTES, 'UTF-8') ?></p>
                                     <?php endif; ?>
                                 <?php endif; ?>
                             </div>
@@ -83,7 +84,10 @@ $flash = get_flash();
                                 <?php endif; ?>
                             </div>
 
-                            <a class="account-action logout-action" id="logoutButton" href="logout.php">Logout</a>
+                            <form action="logout.php" method="POST" style="margin:0;">
+                                <?= csrf_field() ?>
+                                <button class="account-action logout-action" id="logoutButton" type="submit">Logout</button>
+                            </form>
                         </div>
                     <?php endif; ?>
                 </div>

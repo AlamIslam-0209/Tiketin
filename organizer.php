@@ -40,7 +40,7 @@ if (isset($pdo)) {
 
         $stmtPayments = $pdo->prepare("
             SELECT * FROM payment 
-            WHERE user_id = ? 
+            WHERE user_id = ? AND is_active = 1 
             ORDER BY id ASC
         ");
         $stmtPayments->execute([$currentUser['id']]);
@@ -82,11 +82,12 @@ require_once __DIR__ . '/includes/header.php';
     </div>
 
     <div class="dashboard-layout">
-        <section class="panel dashboard-section" aria-labelledby="formTitle">
+        <section class="panel dashboard-section" aria-labelledby="eventFormTitle">
             <h2 id="eventFormTitle">Tambah event</h2>
             <p id="eventError" class="form-error"></p>
             
             <form id="eventForm" action="proses/event_process.php" method="POST" enctype="multipart/form-data">
+                <?= csrf_field() ?>
                 <input type="hidden" name="action" id="formAction" value="create" />
                 <input type="hidden" name="event_id" id="formEventId" value="" />
 
@@ -195,11 +196,12 @@ require_once __DIR__ . '/includes/header.php';
                             </div>
                             <div class="row-actions">
                                 <button class="button button-quiet" type="button" onclick="editEvent(<?= htmlspecialchars(json_encode($eventPayload)) ?>)">Edit</button>
-                                <a class="button button-danger" 
-                                   href="proses/event_process.php?action=delete&id=<?= (int)$event['id'] ?>" 
-                                   onclick="return confirm('Yakin ingin menghapus event &quot;<?= htmlspecialchars(addslashes($event['name'])) ?>&quot;? Tindakan ini tidak bisa dibatalkan.')">
-                                    Hapus
-                                </a>
+                                <form action="proses/event_process.php" method="POST" style="display:inline-block;" onsubmit="return confirm(<?= htmlspecialchars(json_encode('Yakin ingin menghapus event "' . $event['name'] . '"? Tindakan ini tidak bisa dibatalkan.'), ENT_QUOTES, 'UTF-8') ?>)">
+                                    <?= csrf_field() ?>
+                                    <input type="hidden" name="action" value="delete" />
+                                    <input type="hidden" name="event_id" value="<?= (int)$event['id'] ?>" />
+                                    <button class="button button-danger" type="submit">Hapus</button>
+                                </form>
                             </div>
                         </article>
                     <?php endforeach; ?>
@@ -223,6 +225,7 @@ require_once __DIR__ . '/includes/header.php';
             <div style="background: var(--paper); padding: 22px; border-radius: 14px; border: 1px solid var(--line);">
                 <h3 style="margin-top:0; font-size: 1.15rem; margin-bottom: 14px;">Tambah rekening baru</h3>
                 <form action="proses/payment_process.php" method="POST">
+                    <?= csrf_field() ?>
                     <input type="hidden" name="action" value="add" />
                     
                     <div class="form-field" style="margin-bottom: 12px;">
@@ -276,11 +279,12 @@ require_once __DIR__ . '/includes/header.php';
                                     </p>
                                 </div>
                                 <div class="row-actions">
-                                    <a class="button button-danger button-small" 
-                                       href="proses/payment_process.php?action=delete&id=<?= (int)$pay['id'] ?>"
-                                       onclick="return confirm('Hapus rekening <?= htmlspecialchars(addslashes($pay['bank_name'])) ?> (<?= htmlspecialchars(addslashes($pay['account_number'])) ?>)?')">
-                                        Hapus
-                                    </a>
+                                    <form action="proses/payment_process.php" method="POST" style="display:inline-block;" onsubmit="return confirm(<?= htmlspecialchars(json_encode('Hapus rekening ' . $pay['bank_name'] . ' (' . $pay['account_number'] . ')?'), ENT_QUOTES, 'UTF-8') ?>)">
+                                        <?= csrf_field() ?>
+                                        <input type="hidden" name="action" value="delete" />
+                                        <input type="hidden" name="id" value="<?= (int)$pay['id'] ?>" />
+                                        <button class="button button-danger button-small" type="submit">Hapus</button>
+                                    </form>
                                 </div>
                             </article>
                         <?php endforeach; ?>
@@ -349,13 +353,14 @@ require_once __DIR__ . '/includes/header.php';
 
                         <div class="order-actions">
                             <?php if (!empty($order['payment_proof'])): ?>
-                                <button class="button button-quiet button-small" type="button" onclick="viewProof('uploads/proofs/<?= htmlspecialchars($order['payment_proof']) ?>')">
+                                <button class="button button-quiet button-small" type="button" onclick="viewProof('view_proof.php?order_id=<?= (int)$order['id'] ?>')">
                                     Lihat bukti
                                 </button>
                             <?php endif; ?>
 
                             <?php if ($statusText === 'menunggu'): ?>
                                 <form action="proses/event_process.php" method="POST" style="display:inline-block;">
+                                    <?= csrf_field() ?>
                                     <input type="hidden" name="action" value="update_order_status" />
                                     <input type="hidden" name="order_id" value="<?= (int)$order['id'] ?>" />
                                     <input type="hidden" name="status" value="berhasil" />
@@ -363,6 +368,7 @@ require_once __DIR__ . '/includes/header.php';
                                 </form>
 
                                 <form action="proses/event_process.php" method="POST" style="display:inline-block;" onsubmit="return confirm('Tolak pesanan ini dan kembalikan slot tiket?')">
+                                    <?= csrf_field() ?>
                                     <input type="hidden" name="action" value="update_order_status" />
                                     <input type="hidden" name="order_id" value="<?= (int)$order['id'] ?>" />
                                     <input type="hidden" name="status" value="dibatalkan" />
@@ -451,9 +457,17 @@ function filterOrders() {
 function toggleCustomBank(val) {
     const wrap = document.getElementById('customBankWrapper');
     if (wrap) {
-        wrap.style.display = val === 'Lainnya' ? 'block' : 'none';
+        const isCustom = val === 'Lainnya';
+        wrap.style.display = isCustom ? 'block' : 'none';
         const inp = document.getElementById('customBankInput');
-        if (inp && val === 'Lainnya') inp.focus();
+        if (inp) {
+            inp.required = isCustom;
+            if (isCustom) {
+                inp.focus();
+            } else {
+                inp.value = '';
+            }
+        }
     }
 }
 
@@ -467,6 +481,7 @@ function viewProof(src) {
         img.src = src;
         modal.classList.add('is-open');
         modal.setAttribute('aria-hidden', 'false');
+        document.body.classList.add('modal-open');
     }
 }
 
@@ -475,8 +490,16 @@ function closeProofModal() {
     if (modal) {
         modal.classList.remove('is-open');
         modal.setAttribute('aria-hidden', 'true');
+        document.body.classList.remove('modal-open');
     }
 }
+
+window.addEventListener('keydown', (e) => {
+    const modal = document.getElementById('proofModal');
+    if (e.key === 'Escape' && modal && modal.classList.contains('is-open')) {
+        closeProofModal();
+    }
+});
 </script>
 
 <?php require_once __DIR__ . '/includes/footer.php'; ?>

@@ -1,6 +1,27 @@
 <?php
 // Simulasi request HTTP untuk uji halaman publik, guard role, dan logout
-$baseUrl = 'http://127.0.0.1:8765';
+$baseUrl = getenv('TIKETIN_TEST_URL') ?: 'http://127.0.0.1:8765';
+
+$requiredEnv = [
+    'TIKETIN_TEST_USER',
+    'TIKETIN_TEST_USER_PASS',
+    'TIKETIN_TEST_ORG',
+    'TIKETIN_TEST_ORG_PASS',
+    'TIKETIN_TEST_ADMIN',
+    'TIKETIN_TEST_ADMIN_PASS',
+];
+$missingEnv = array_filter($requiredEnv, fn($key) => getenv($key) === false || getenv($key) === '');
+if (!empty($missingEnv)) {
+    fwrite(STDERR, "Missing required environment variables: " . implode(', ', $missingEnv) . "\n");
+    exit(1);
+}
+
+$testUser = getenv('TIKETIN_TEST_USER');
+$testUserPass = getenv('TIKETIN_TEST_USER_PASS');
+$testOrg = getenv('TIKETIN_TEST_ORG');
+$testOrgPass = getenv('TIKETIN_TEST_ORG_PASS');
+$testAdmin = getenv('TIKETIN_TEST_ADMIN');
+$testAdminPass = getenv('TIKETIN_TEST_ADMIN_PASS');
 
 function test_http($name, $callable) {
     echo "Running: $name... ";
@@ -87,10 +108,10 @@ test_http("3. Unauthenticated redirects to login.php", function() use ($baseUrl)
 });
 
 // Login user biasa dan cek batasan role
-test_http("4. User Login & Session Guard", function() use ($baseUrl, $userCookie) {
+test_http("4. User Login & Session Guard", function() use ($baseUrl, $userCookie, $testUser, $testUserPass) {
     $r = curl_req($baseUrl . '/proses/auth_process.php?action=login', 'POST', [
-        'username' => 'pengunjung',
-        'password' => 'user123'
+        'username' => $testUser,
+        'password' => $testUserPass
     ], $userCookie);
 
     if ($r['code'] !== 302 || !str_contains($r['headers'], 'index.php#home')) {
@@ -121,10 +142,10 @@ test_http("4. User Login & Session Guard", function() use ($baseUrl, $userCookie
 });
 
 // Login organizer dan akses dashboard
-test_http("5. Organizer Login & Dashboard Access", function() use ($baseUrl, $orgCookie) {
+test_http("5. Organizer Login & Dashboard Access", function() use ($baseUrl, $orgCookie, $testOrg, $testOrgPass) {
     $r = curl_req($baseUrl . '/proses/auth_process.php?action=login', 'POST', [
-        'username' => 'senjasuara',
-        'password' => 'organizer123'
+        'username' => $testOrg,
+        'password' => $testOrgPass
     ], $orgCookie);
 
     if ($r['code'] !== 302 || !str_contains($r['headers'], 'organizer.php')) {
@@ -140,10 +161,10 @@ test_http("5. Organizer Login & Dashboard Access", function() use ($baseUrl, $or
 });
 
 // Login admin dan akses dashboard
-test_http("6. Admin Login & Dashboard Access", function() use ($baseUrl, $adminCookie) {
+test_http("6. Admin Login & Dashboard Access", function() use ($baseUrl, $adminCookie, $testAdmin, $testAdminPass) {
     $r = curl_req($baseUrl . '/proses/auth_process.php?action=login', 'POST', [
-        'username' => 'admin',
-        'password' => 'admin123'
+        'username' => $testAdmin,
+        'password' => $testAdminPass
     ], $adminCookie);
 
     if ($r['code'] !== 302 || !str_contains($r['headers'], 'admin.php')) {

@@ -4,6 +4,32 @@ require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../includes/functions.php';
 
 $baseUrl = getenv('TIKETIN_TEST_URL') ?: 'http://127.0.0.1:8765';
+
+$requiredEnv = [
+    'TIKETIN_TEST_USER',
+    'TIKETIN_TEST_USER_PASS',
+    'TIKETIN_TEST_ORG',
+    'TIKETIN_TEST_ORG_PASS',
+    'TIKETIN_TEST_ORG2',
+    'TIKETIN_TEST_ORG2_PASS',
+    'TIKETIN_TEST_ADMIN',
+    'TIKETIN_TEST_ADMIN_PASS',
+];
+$missingEnv = array_filter($requiredEnv, fn($key) => getenv($key) === false || getenv($key) === '');
+if (!empty($missingEnv)) {
+    fwrite(STDERR, "Missing required environment variables: " . implode(', ', $missingEnv) . "\n");
+    exit(1);
+}
+
+$testUser = getenv('TIKETIN_TEST_USER');
+$testUserPass = getenv('TIKETIN_TEST_USER_PASS');
+$testOrg = getenv('TIKETIN_TEST_ORG');
+$testOrgPass = getenv('TIKETIN_TEST_ORG_PASS');
+$testOrg2 = getenv('TIKETIN_TEST_ORG2');
+$testOrg2Pass = getenv('TIKETIN_TEST_ORG2_PASS');
+$testAdmin = getenv('TIKETIN_TEST_ADMIN');
+$testAdminPass = getenv('TIKETIN_TEST_ADMIN_PASS');
+
 $pdo = get_db();
 
 $passed = 0;
@@ -77,6 +103,18 @@ function get_location_header(string $headers): string
     return '';
 }
 
+function qa_fetch_csrf(string $url, ?string $cookieJar = null): string
+{
+    $res = qa_curl($url, 'GET', [], $cookieJar);
+    if (preg_match('/name=["\']csrf_token["\']\s+value=["\']([a-f0-9]+)["\']/i', $res['body'], $m)) {
+        return $m[1];
+    }
+    if (preg_match('/value=["\']([a-f0-9]+)["\']\s+name=["\']csrf_token["\']/i', $res['body'], $m)) {
+        return $m[1];
+    }
+    return '';
+}
+
 function create_tiny_png(string $path): void
 {
     // Gambar PNG kecil yang sah buat simulasi upload
@@ -112,31 +150,31 @@ $createdEventImageFiles = [];
 try {
     // Siapin cookie login untuk tiap role yang mau diuji
     qa_curl("{$baseUrl}/proses/auth_process.php?action=login", 'POST', [
-        'username' => 'pengunjung',
-        'password' => 'user123'
+        'username' => $testUser,
+        'password' => $testUserPass
     ], $userCookie);
 
     qa_curl("{$baseUrl}/proses/auth_process.php?action=login", 'POST', [
-        'username' => 'senjasuara',
-        'password' => 'organizer123'
+        'username' => $testOrg,
+        'password' => $testOrgPass
     ], $orgCookie);
 
     qa_curl("{$baseUrl}/proses/auth_process.php?action=login", 'POST', [
-        'username' => 'jelajah_nusantara',
-        'password' => 'organizer123'
+        'username' => $testOrg2,
+        'password' => $testOrg2Pass
     ], $org2Cookie);
 
     qa_curl("{$baseUrl}/proses/auth_process.php?action=login", 'POST', [
-        'username' => 'admin',
-        'password' => 'admin123'
+        'username' => $testAdmin,
+        'password' => $testAdminPass
     ], $adminCookie);
 
     // Uji pengamanan cookie sesi, open redirect, dan proteksi CSRF same-origin
     echo "1. Menguji Session Hardening, Open Redirect & CSRF Origin Guard...\n";
 
     $loginRes = qa_curl("{$baseUrl}/proses/auth_process.php?action=login", 'POST', [
-        'username' => 'pengunjung',
-        'password' => 'user123',
+        'username' => $testUser,
+        'password' => $testUserPass,
         'redirect' => '//evil.com/phish'
     ], $sqliCookie);
     $loc1 = get_location_header($loginRes['headers']);
@@ -155,8 +193,8 @@ try {
     );
 
     $loginRes2 = qa_curl("{$baseUrl}/proses/auth_process.php?action=login", 'POST', [
-        'username' => 'pengunjung',
-        'password' => 'user123',
+        'username' => $testUser,
+        'password' => $testUserPass,
         'redirect' => 'https://evil.com'
     ]);
     $loc2 = get_location_header($loginRes2['headers']);
@@ -405,7 +443,9 @@ try {
     qa_assert(!$negEvt, 'Pembuatan event dengan harga negatif atau kuota negatif ditolak');
 
     // Checkout yang sah dilanjutkan pembatalan order oleh organizer agar kuota kembali
-    $pengunjungId = (int)$pdo->query("SELECT id FROM users WHERE username = 'pengunjung'")->fetchColumn();
+    $stmtUser = $pdo->prepare("SELECT id FROM users WHERE username = ?");
+    $stmtUser->execute([$testUser]);
+    $pengunjungId = (int)$stmtUser->fetchColumn();
     $validOrderRes = qa_curl("{$baseUrl}/proses/order_process.php", 'POST', [
         'event_id'       => $xssEventId,
         'quantity'       => 2,
@@ -499,7 +539,9 @@ try {
             if (!empty($appRow['image_path'])) {
                 $createdEventImageFiles[] = basename($appRow['image_path']);
             }
+            $adminCsrf = qa_fetch_csrf("{$baseUrl}/admin.php", $adminCookie);
             qa_curl("{$baseUrl}/proses/application_process.php", 'POST', [
+                'csrf_token'     => $adminCsrf,
                 'action'         => 'decide',
                 'application_id' => $appId,
                 'status'         => 'approved'
@@ -512,10 +554,15 @@ try {
                 'Auto-refresh sesi user langsung mengenali kenaikan role ke organizer tanpa logout'
             );
 
-            // Uji penghapusan event perdana oleh admin
+            // Uji penghapusan event perdana oleh admin (POST + csrf_token)
             $firstEvtId = (int)$pdo->query("SELECT id FROM events WHERE owner_id = {$tmpUserId} ORDER BY id DESC LIMIT 1")->fetchColumn();
             if ($firstEvtId > 0) {
-                $adminDelRes = qa_curl("{$baseUrl}/proses/event_process.php?action=delete&id={$firstEvtId}", 'GET', [], $adminCookie);
+                $adminCsrf = qa_fetch_csrf("{$baseUrl}/admin.php", $adminCookie);
+                $adminDelRes = qa_curl("{$baseUrl}/proses/event_process.php", 'POST', [
+                    'csrf_token' => $adminCsrf,
+                    'action'     => 'delete',
+                    'event_id'   => $firstEvtId
+                ], $adminCookie);
                 $stillExists = (bool)$pdo->query("SELECT id FROM events WHERE id = {$firstEvtId}")->fetchColumn();
                 qa_assert(
                     !$stillExists && get_location_header($adminDelRes['headers']) === '../admin.php',
@@ -533,15 +580,20 @@ try {
     $cssCheck = qa_curl("{$baseUrl}/assets/css/style.css")['body'];
     $adminPageHtml = qa_curl("{$baseUrl}/admin.php", 'GET', [], $adminCookie)['body'];
 
-    qa_assert(str_contains($headerCheck, 'gsap/3.12.5/gsap.min.js'), 'URL CDN GSAP diperbarui ke 3.12.5');
+    qa_assert(
+        !str_contains($headerCheck, 'cdnjs.cloudflare.com/ajax/libs/gsap') && !str_contains($headerCheck, 'api.qrserver.com'),
+        'HTML index.php bebas dari CDN GSAP & api.qrserver.com'
+    );
     qa_assert(str_contains($userIndexHtml, 'maks. 5MB'), 'Label ukuran upload di index.php sinkron dengan backend (maks. 5MB)');
     qa_assert(
         str_contains($cssCheck, '.category-icon.konser') && str_contains($cssCheck, '.category-icon.wisata'),
         'CSS category-icon mendukung kelas .konser dan .wisata'
     );
     qa_assert(
-        str_contains($adminPageHtml, 'proses/event_process.php?action=delete&id='),
-        'Tombol Hapus event tersedia pada halaman Admin'
+        str_contains($adminPageHtml, 'action="proses/event_process.php"')
+        && str_contains($adminPageHtml, 'name="action" value="delete"')
+        && str_contains($adminPageHtml, 'name="csrf_token"'),
+        'Form POST Hapus event beserta csrf_token tersedia pada halaman Admin'
     );
 
 } finally {

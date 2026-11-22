@@ -38,7 +38,7 @@ require_once __DIR__ . '/includes/header.php';
         <?php if ($prev && $prev['status'] === 'rejected'): ?>
             <div class="notice" style="border-left-color: #b91c1c;">
                 <strong style="color: #b91c1c;">Pengajuan Sebelumnya Ditolak</strong>
-                <p>Alasan penolakan: <?= htmlspecialchars($prev['reason']) ?></p>
+                <p>Alasan penolakan: <?= htmlspecialchars((string)($prev['reason'] ?? ''), ENT_QUOTES, 'UTF-8') ?></p>
                 <p style="margin-top:4px;">Anda dapat memperbaiki data di bawah ini dan mengirimkan pengajuan ulang.</p>
             </div>
         <?php endif; ?>
@@ -47,6 +47,8 @@ require_once __DIR__ . '/includes/header.php';
         $prevImageUrl = ($prev && !empty($prev['image_path'])) ? resolve_event_image_url($prev['image_path']) : null;
         ?>
         <form class="panel form-panel" id="applicationForm" action="proses/application_process.php?action=apply" method="POST" enctype="multipart/form-data">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="apply" />
             <h2>Identitas &amp; organisasi</h2>
             <div class="form-grid">
                 <div>

@@ -14,16 +14,25 @@ if (isset($pdo)) {
         $stmt = $pdo->query("SELECT e.*, u.organization, u.full_name AS organizer_name FROM events e LEFT JOIN users u ON e.owner_id = u.id ORDER BY e.date ASC");
         $events = filter_and_sort_active_events($stmt->fetchAll(), $eventNow);
 
-        // Peta rekening aktif per organizer biar langsung tampil di modal bayar
-        $stmtPay = $pdo->query("SELECT * FROM payment WHERE is_active = 1 ORDER BY id ASC");
-        $allPay = $stmtPay->fetchAll();
-        foreach ($allPay as $p) {
-            $organizerPayments[(int)$p['user_id']][] = [
-                'id' => (int)$p['id'],
-                'bank_name' => $p['bank_name'],
-                'account_number' => $p['account_number'],
-                'account_name' => $p['account_name']
-            ];
+        // Peta rekening aktif per organizer biar langsung tampil di modal bayar (hanya untuk user non-admin yang login)
+        $ownerIds = array_values(array_unique(array_filter(array_map(
+            static fn(array $ev): int => (int)($ev['owner_id'] ?? 0),
+            $events
+        ), static fn(int $id): bool => $id > 0)));
+
+        if (!empty($ownerIds) && is_logged_in() && (current_user()['role'] ?? '') !== 'admin') {
+            $placeholders = implode(',', array_fill(0, count($ownerIds), '?'));
+            $stmtPay = $pdo->prepare("SELECT id, user_id, bank_name, account_number, account_name FROM payment WHERE is_active = 1 AND user_id IN ($placeholders) ORDER BY id ASC");
+            $stmtPay->execute($ownerIds);
+            $allPay = $stmtPay->fetchAll();
+            foreach ($allPay as $p) {
+                $organizerPayments[(int)$p['user_id']][] = [
+                    'id' => (int)$p['id'],
+                    'bank_name' => $p['bank_name'],
+                    'account_number' => $p['account_number'],
+                    'account_name' => $p['account_name']
+                ];
+            }
         }
     } catch (Exception $e) {
         $events = [];
@@ -280,6 +289,7 @@ require_once __DIR__ . '/includes/header.php';
             </div>
         <?php else: ?>
             <form id="orderFormMain" action="proses/order_process.php" method="POST" enctype="multipart/form-data">
+                <?= csrf_field() ?>
                 <input type="hidden" name="event_id" id="hiddenEventId" value="" />
 
                 <div id="step1Section">
@@ -339,7 +349,7 @@ require_once __DIR__ . '/includes/header.php';
                         </div>
                     </div>
 
-                    <div class="form-group" style="margin-top: 16px;">
+                    <div class="form-group" id="paymentMethodGroup" style="margin-top: 16px;">
                         <label for="paymentMethod">Pilih metode pembayaran</label>
                         <select id="paymentMethod" name="payment_method" required onchange="renderPaymentDetail(this)">
                             <option value="">Pilih metode pembayaran</option>
@@ -348,10 +358,10 @@ require_once __DIR__ . '/includes/header.php';
 
                     <div id="paymentDetailBox" style="margin-top: 14px; margin-bottom: 16px; display: none;"></div>
 
-                    <div class="form-group">
+                    <div class="form-group" id="proofUploadGroup">
                         <label>Unggah bukti transfer (JPG / PNG / WEBP, maks. 5MB)</label>
                         <div class="upload-area" id="uploadArea" onclick="document.getElementById('proofUpload').click()">
-                            <input type="file" id="proofUpload" name="payment_proof" accept="image/jpeg,image/png,image/webp" style="display:none;" onchange="previewProofImage(this)" required />
+                            <input type="file" id="proofUpload" name="payment_proof" accept="image/jpeg,image/png,image/webp" class="sr-only-file" onchange="previewProofImage(this)" />
                             <div class="upload-placeholder" id="uploadPlaceholder">
                                 <span class="upload-icon" aria-hidden="true">📁</span>
                                 <p>Klik atau pilih file gambar bukti transfer</p>
@@ -362,6 +372,9 @@ require_once __DIR__ . '/includes/header.php';
                             </div>
                         </div>
                     </div>
+
+                    <div id="freeEventNotice" class="notice" style="margin-top:16px;" hidden>Acara ini gratis (Rp 0). Kamu dapat langsung mengonfirmasi pesanan tanpa unggah bukti transfer.</div>
+                    <p class="form-error" id="step2Error" role="alert"></p>
 
                     <button class="button button-submit" type="submit" id="confirmPaymentBtn">Konfirmasi &amp; Bayar</button>
                     <button class="button button-quiet" type="button" onclick="goToStep1()" style="width:100%; margin-top:8px;">← Kembali</button>
@@ -383,8 +396,14 @@ function escapeHtml(str) {
         .replace(/'/g, '&#039;');
 }
 
-function buildFallbackQrSvgDataUri() {
+function buildFallbackQrSvgDataUri(seedText = '') {
     const size = 21;
+    let hash = 2166136261;
+    const str = String(seedText || 'TIKETIN');
+    for (let i = 0; i < str.length; i++) {
+        hash ^= str.charCodeAt(i);
+        hash = Math.imul(hash, 16777619) >>> 0;
+    }
     const rects = [];
     const inFinder = (r, c, top, left) => {
         const dr = r - top;
@@ -403,8 +422,11 @@ function buildFallbackQrSvgDataUri() {
             if (f1 === null && f2 === null && f3 === null) {
                 if ((r === 7 && c < 8) || (c === 7 && r < 8) || (r === 7 && c >= size - 8) || (c === size - 8 && r < 8) || (r === size - 8 && c < 8) || (c === 7 && r >= size - 8)) {
                     dark = false;
+                } else if (r === 6 || c === 6) {
+                    dark = (r === 6 && c % 2 === 0) || (c === 6 && r % 2 === 0);
                 } else {
-                    dark = ((r * 7 + c * 11 + r * c) % 3 === 0) || (r === 6 && c % 2 === 0) || (c === 6 && r % 2 === 0);
+                    const cellHash = Math.imul(hash ^ (r * 31 + c * 17), 2654435761) >>> 0;
+                    dark = ((cellHash >>> ((r + c) % 16)) & 1) === 1;
                 }
             }
             if (dark) {
@@ -548,7 +570,7 @@ if (inlineResetBtn) {
 
 const modal = document.getElementById('orderModal');
 const qtyInput = document.getElementById('ticketQuantity');
-const organizerPaymentAccounts = <?= json_encode($organizerPayments) ?>;
+const organizerPaymentAccounts = <?= empty($organizerPayments) ? '{}' : json_encode($organizerPayments, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>;
 
 function openOrderModal(eventData) {
     currentEvent = eventData;
@@ -606,7 +628,8 @@ function closeOrderModal() {
 
 function updatePreviewTotal() {
     if (!currentEvent || !qtyInput) return;
-    const qty = parseInt(qtyInput.value) || 1;
+    const parsed = Number.parseInt(qtyInput.value, 10);
+    const qty = Number.isNaN(parsed) || parsed < 0 ? 0 : parsed;
     const total = qty * currentEvent.price;
     const el = document.getElementById('previewTotalPrice');
     if (el) el.textContent = formatRupiahJs(total);
@@ -620,6 +643,10 @@ function goToStep1() {
     const s1 = document.getElementById('step1Section');
     const s2 = document.getElementById('step2Section');
     const modalMedia = document.getElementById('modalEventMedia');
+    const formError = document.getElementById('formError');
+    const step2Error = document.getElementById('step2Error');
+    if (formError) formError.textContent = '';
+    if (step2Error) step2Error.textContent = '';
     if (s1) s1.hidden = false;
     if (s2) s2.hidden = true;
     if (modalMedia) modalMedia.hidden = false;
@@ -627,9 +654,18 @@ function goToStep1() {
 
 function goToStep2() {
     if (!currentEvent || !qtyInput) return;
-    const qty = parseInt(qtyInput.value) || 1;
-    if (qty < 1 || qty > currentEvent.slots || qty > 10) {
-        alert('Kuantitas tiket tidak valid.');
+    const formError = document.getElementById('formError');
+    const step2Error = document.getElementById('step2Error');
+    if (formError) formError.textContent = '';
+    if (step2Error) step2Error.textContent = '';
+
+    const qty = Number.parseInt(qtyInput.value, 10);
+    if (Number.isNaN(qty) || qty < 1 || qty > currentEvent.slots || qty > 10) {
+        if (formError) {
+            const maxAllowed = Math.min(10, currentEvent.slots);
+            formError.textContent = `Jumlah tiket harus antara 1 sampai ${maxAllowed} tiket.`;
+        }
+        qtyInput.focus();
         return;
     }
 
@@ -643,39 +679,86 @@ function goToStep2() {
     const totalPriceFormatted = formatRupiahJs(qty * currentEvent.price);
     document.getElementById('payTotalPrice').textContent = totalPriceFormatted;
 
-    // Isi pilihan metode bayar khusus sesuai rekening organizer event ini
-    const sel = document.getElementById('paymentMethod');
-    if (sel) {
-        sel.innerHTML = '<option value="">Pilih metode pembayaran</option>';
-        
-        const qrisOpt = document.createElement('option');
-        qrisOpt.value = 'qris';
-        qrisOpt.textContent = 'QRIS (Gopay / OVO / Dana / ShopeePay / BCA Mobile)';
-        sel.appendChild(qrisOpt);
-
-        const ownerId = currentEvent.owner_id;
-        const accounts = organizerPaymentAccounts[ownerId] || [];
-        accounts.forEach(acc => {
-            const opt = document.createElement('option');
-            opt.value = `bank_${acc.id}`;
-            opt.textContent = `Transfer ${acc.bank_name}`;
-            opt.dataset.bank = acc.bank_name;
-            opt.dataset.acc = acc.account_number;
-            opt.dataset.name = acc.account_name;
-            sel.appendChild(opt);
-        });
-    }
-
+    const isFreeEvent = Number(currentEvent.price) === 0;
+    const paymentMethodGroup = document.getElementById('paymentMethodGroup');
+    const proofUploadGroup = document.getElementById('proofUploadGroup');
+    const freeEventNotice = document.getElementById('freeEventNotice');
+    const confirmPaymentBtn = document.getElementById('confirmPaymentBtn');
     const detailBox = document.getElementById('paymentDetailBox');
+    const sel = document.getElementById('paymentMethod');
+
     if (detailBox) {
         detailBox.style.display = 'none';
         detailBox.innerHTML = '';
+    }
+
+    if (isFreeEvent) {
+        if (paymentMethodGroup) paymentMethodGroup.hidden = true;
+        if (proofUploadGroup) proofUploadGroup.hidden = true;
+        if (freeEventNotice) freeEventNotice.hidden = false;
+        if (sel) {
+            sel.required = false;
+            sel.value = '';
+        }
+        if (confirmPaymentBtn) confirmPaymentBtn.textContent = 'Konfirmasi Pesanan Gratis';
+    } else {
+        if (paymentMethodGroup) paymentMethodGroup.hidden = false;
+        if (proofUploadGroup) proofUploadGroup.hidden = false;
+        if (freeEventNotice) freeEventNotice.hidden = true;
+        if (sel) {
+            sel.required = true;
+            sel.innerHTML = '<option value="">Pilih metode pembayaran</option>';
+
+            const qrisOpt = document.createElement('option');
+            qrisOpt.value = 'qris';
+            qrisOpt.textContent = 'QRIS (Gopay / OVO / Dana / ShopeePay / BCA Mobile)';
+            sel.appendChild(qrisOpt);
+
+            const ownerId = currentEvent.owner_id;
+            const accounts = organizerPaymentAccounts[ownerId] || [];
+            accounts.forEach(acc => {
+                const opt = document.createElement('option');
+                opt.value = `bank_${acc.id}`;
+                opt.textContent = `Transfer ${acc.bank_name}`;
+                opt.dataset.bank = acc.bank_name;
+                opt.dataset.acc = acc.account_number;
+                opt.dataset.name = acc.account_name;
+                sel.appendChild(opt);
+            });
+        }
+        if (confirmPaymentBtn) confirmPaymentBtn.textContent = 'Konfirmasi & Bayar';
     }
 
     const modalMedia = document.getElementById('modalEventMedia');
     if (modalMedia) modalMedia.hidden = true;
     document.getElementById('step1Section').hidden = true;
     document.getElementById('step2Section').hidden = false;
+}
+
+const orderFormMain = document.getElementById('orderFormMain');
+if (orderFormMain) {
+    orderFormMain.addEventListener('submit', (e) => {
+        const step2Error = document.getElementById('step2Error');
+        if (step2Error) step2Error.textContent = '';
+
+        if (currentEvent && Number(currentEvent.price) > 0) {
+            const paymentMethod = document.getElementById('paymentMethod');
+            const proofUpload = document.getElementById('proofUpload');
+
+            if (!paymentMethod || paymentMethod.value === '') {
+                e.preventDefault();
+                if (step2Error) step2Error.textContent = 'Silakan pilih metode pembayaran terlebih dahulu.';
+                if (paymentMethod) paymentMethod.focus();
+                return;
+            }
+
+            if (!proofUpload || !proofUpload.files || proofUpload.files.length === 0) {
+                e.preventDefault();
+                if (step2Error) step2Error.textContent = 'Silakan unggah bukti transfer terlebih dahulu.';
+                return;
+            }
+        }
+    });
 }
 
 function renderPaymentDetail(selectEl) {
@@ -694,7 +777,7 @@ function renderPaymentDetail(selectEl) {
 
     if (val === 'qris') {
         const qrData = `TIKETIN | Event: ${currentEvent.name} | Qty: ${qty} Tiket | Total: ${totalPriceFormatted} | Ref: ${currentEvent.id}-${Date.now().toString().slice(-6)}`;
-        const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(qrData)}`;
+        const qrUrl = buildFallbackQrSvgDataUri(qrData);
 
         detailBox.innerHTML = `
             <div class="qris-card">
@@ -703,7 +786,7 @@ function renderPaymentDetail(selectEl) {
                     <span class="qris-sub">Semua e-wallet &amp; mobile banking</span>
                 </div>
                 <div class="qris-qr-container">
-                    <img src="${qrUrl}" alt="Kode QRIS Tiketin" class="qris-img" onerror="this.onerror=null; this.src=buildFallbackQrSvgDataUri();" />
+                    <img src="${qrUrl}" alt="Kode QRIS Tiketin" class="qris-img" />
                 </div>
                 <div class="qris-caption">
                     <p style="margin:0; font-size: 0.95rem;"><strong>Total Bayar: ${escapeHtml(totalPriceFormatted)}</strong></p>

@@ -50,6 +50,21 @@ function generate_order_code(): string
     return 'TKT-' . date('Ymd') . '-' . strtoupper(substr(bin2hex(random_bytes(4)), 0, 6));
 }
 
+function handle_server_error(Throwable $e, string $publicMessage = 'Terjadi kesalahan pada server. Silakan coba beberapa saat lagi.'): string
+{
+    if ($e instanceof DomainException) {
+        return $e->getMessage();
+    }
+
+    error_log('[Tiketin Error] ' . get_class($e) . ': ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
+
+    if (defined('APP_ENV') && APP_ENV === 'production') {
+        return $publicMessage;
+    }
+
+    return $publicMessage . ' (' . $e->getMessage() . ')';
+}
+
 function get_payment_method_label(?string $methodKey): string
 {
     $labels = [
@@ -58,6 +73,7 @@ function get_payment_method_label(?string $methodKey): string
         'bri'     => 'Bank BRI',
         'bsi'     => 'Bank BSI',
         'mandiri' => 'Bank Mandiri',
+        'gratis'  => 'Gratis (Rp 0)',
     ];
 
     return $labels[strtolower((string)$methodKey)] ?? ($methodKey ?: '-');
@@ -396,7 +412,7 @@ function render_event_image_upload_field(array $options = []): string
 
         <input type="file" id="' . $inputId . '" name="' . $inputName . '" accept="image/jpeg,image/png,image/webp,image/gif" class="sr-only-file" data-upload-input />
 
-        <div class="event-dropzone" data-upload-dropzone tabindex="0" role="button" aria-label="Pilih atau seret foto acara rasio 16:9"' . $dropHidden . '>
+        <div class="event-dropzone" data-upload-dropzone aria-label="Pilih atau seret foto acara rasio 16:9"' . $dropHidden . '>
             <div class="dropzone-icon-bubble">' . $imageSvg . '</div>
             <strong class="dropzone-title">Seret &amp; letakkan foto acara ke sini</strong>
             <span class="dropzone-sub">Atau pilih 1 gambar dari perangkatmu (rasio 16:9)</span>

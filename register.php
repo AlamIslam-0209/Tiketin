@@ -20,6 +20,8 @@ require_once __DIR__ . '/includes/header.php';
         <p class="login-description">Mulai sebagai user biasa. Kamu bisa mengajukan diri jadi organizer nanti.</p>
         
         <form id="registerForm" action="proses/auth_process.php?action=register" method="POST">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="register" />
             <div class="login-field">
                 <label for="fullName">Nama lengkap</label>
                 <input id="fullName" name="fullName" autocomplete="name" required autofocus />

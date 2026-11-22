@@ -1,6 +1,12 @@
 <?php
 require_once __DIR__ . '/includes/auth_check.php';
 
+if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+    http_response_code(405);
+    header('Allow: POST');
+    die('Metode tidak diizinkan. Gunakan tombol Logout di menu akun.');
+}
+
 // Bersihin session dan cookie lama biar status login benar-benar hilang
 $_SESSION = [];
 if (ini_get("session.use_cookies")) {

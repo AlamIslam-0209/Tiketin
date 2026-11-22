@@ -21,15 +21,16 @@ $testUser = 'tester_' . time();
 $testPass = 'password123';
 $testFullName = 'Akun Tester';
 
+$hashedPass = password_hash($testPass, PASSWORD_DEFAULT);
 $stmt = $pdo->prepare("INSERT INTO users (username, password, role, full_name) VALUES (?, ?, 'user', ?)");
-$stmt->execute([$testUser, $testPass, $testFullName]);
+$stmt->execute([$testUser, $hashedPass, $testFullName]);
 $testerId = (int)$pdo->lastInsertId();
 assert_true($testerId > 0, "Registrasi user baru berhasil (ID: $testerId)");
 
 $stmt = $pdo->prepare("SELECT * FROM users WHERE username = ? LIMIT 1");
 $stmt->execute([$testUser]);
 $loggedUser = $stmt->fetch();
-assert_true($loggedUser && $loggedUser['password'] === $testPass, "Verifikasi login user berhasil dengan plain text password");
+assert_true($loggedUser && password_verify($testPass, $loggedUser['password']), "Verifikasi login user berhasil dengan password_hash");
 
 // Uji tambah, baca, dan ubah event oleh organizer
 echo "\n2. Menguji CRUD Event oleh Organizer...\n";

@@ -16,7 +16,7 @@ $eventNow = new DateTimeImmutable('now', new DateTimeZone('Asia/Jakarta'));
 
 if (isset($pdo)) {
     try {
-        $stmtUsers = $pdo->query("SELECT * FROM users ORDER BY id ASC");
+        $stmtUsers = $pdo->query("SELECT id, username, role, full_name, organization, created_at FROM users ORDER BY id ASC");
         $users = $stmtUsers->fetchAll();
 
         $stmtApps = $pdo->query("SELECT * FROM applications ORDER BY id DESC");
@@ -120,6 +120,7 @@ require_once __DIR__ . '/includes/header.php';
 
                         <?php if ($status === 'pending'): ?>
                             <form action="proses/application_process.php" method="POST" class="application-controls" style="margin-top:12px;">
+                                <?= csrf_field() ?>
                                 <input type="hidden" name="action" value="decide" />
                                 <input type="hidden" name="application_id" value="<?= (int)$app['id'] ?>" />
                                 <input type="hidden" name="status" id="status_<?= (int)$app['id'] ?>" value="approved" />
@@ -181,6 +182,7 @@ require_once __DIR__ . '/includes/header.php';
         <div id="adminEditBox" class="panel form-panel" style="display:none; margin-bottom:24px; border:1.5px solid var(--coral); background:var(--card);">
             <h3 id="adminEditTitle" style="margin-top:0;">Edit Event</h3>
             <form action="proses/event_process.php" method="POST" enctype="multipart/form-data">
+                <?= csrf_field() ?>
                 <input type="hidden" name="action" value="update" />
                 <input type="hidden" name="event_id" id="adminEventId" value="" />
 
@@ -287,11 +289,12 @@ require_once __DIR__ . '/includes/header.php';
                             <button class="button button-quiet" type="button" onclick="openAdminEdit(<?= htmlspecialchars(json_encode($evtPayload)) ?>)">
                                 Edit
                             </button>
-                            <a class="button button-danger"
-                               href="proses/event_process.php?action=delete&id=<?= (int)$evt['id'] ?>"
-                               onclick="return confirm(<?= htmlspecialchars(json_encode('Yakin ingin menghapus event "' . $evt['name'] . '"? Tindakan ini tidak bisa dibatalkan.'), ENT_QUOTES, 'UTF-8') ?>)">
-                                Hapus
-                            </a>
+                            <form action="proses/event_process.php" method="POST" style="display:inline-block;" onsubmit="return confirm(<?= htmlspecialchars(json_encode('Yakin ingin menghapus event "' . $evt['name'] . '"? Tindakan ini tidak bisa dibatalkan.'), ENT_QUOTES, 'UTF-8') ?>)">
+                                <?= csrf_field() ?>
+                                <input type="hidden" name="action" value="delete" />
+                                <input type="hidden" name="event_id" value="<?= (int)$evt['id'] ?>" />
+                                <button class="button button-danger" type="submit">Hapus</button>
+                            </form>
                         </div>
                     </article>
                 <?php endforeach; ?>

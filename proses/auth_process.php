@@ -3,6 +3,7 @@
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../includes/auth_check.php';
 require_once __DIR__ . '/../includes/functions.php';
+require_once __DIR__ . '/../includes/rate_limit.php';
 
 $pdo = get_db();
 $action = $_GET['action'] ?? ($_POST['action'] ?? '');
@@ -16,6 +17,29 @@ if ($action === 'login') {
     $username = trim($_POST['username'] ?? '');
     $password = $_POST['password'] ?? '';
 
+    $clientIp = get_client_ip();
+    $ipBucket = 'login_ip:' . $clientIp;
+    $ipLimit = rate_limit_check($ipBucket, 15, 600);
+    if (!$ipLimit['allowed']) {
+        render_rate_limit_response(
+            $ipLimit['retry_after'],
+            '../login.php',
+            'Terlalu banyak percobaan login dari alamat IP Anda. Silakan coba lagi nanti.'
+        );
+    }
+
+    $acctBucket = 'login_acct:' . $clientIp . ':' . strtolower($username);
+    if ($username !== '') {
+        $acctLimit = rate_limit_check($acctBucket, 5, 600);
+        if (!$acctLimit['allowed']) {
+            render_rate_limit_response(
+                $acctLimit['retry_after'],
+                '../login.php',
+                'Terlalu banyak percobaan login untuk akun ini. Silakan coba lagi nanti.'
+            );
+        }
+    }
+
     if (empty($username) || empty($password)) {
         set_flash('error', 'Silakan isi username dan password.');
         header('Location: ../login.php');
@@ -27,9 +51,21 @@ if ($action === 'login') {
         $stmt->execute([$username]);
         $user = $stmt->fetch();
 
-        // Sengaja pakai plain text sesuai kesepakatan pengujian aplikasi ini
-        if ($user && $user['password'] === $password) {
+        $dummyHash = '$2y$10$usesomesillystringfore7hnbRJHxXVLeakoG8K30oukPsA.ztMG';
+        $storedHash = $user ? (string)$user['password'] : $dummyHash;
+        $passwordValid = password_verify($password, $storedHash) && (bool)$user;
+
+        if ($passwordValid) {
+            if (password_needs_rehash($storedHash, PASSWORD_DEFAULT)) {
+                $newHash = password_hash($password, PASSWORD_DEFAULT);
+                $rehashStmt = $pdo->prepare("UPDATE users SET password = ? WHERE id = ?");
+                $rehashStmt->execute([$newHash, $user['id']]);
+            }
+
+            rate_limit_clear($acctBucket);
+
             session_regenerate_id(true);
+            unset($_SESSION['csrf_token']);
             $_SESSION['user'] = [
                 'id'           => $user['id'],
                 'username'     => $user['username'],
@@ -56,12 +92,18 @@ if ($action === 'login') {
             }
             exit;
         } else {
+            rate_limit_hit($ipBucket, 600);
+            if ($username !== '') {
+                rate_limit_hit($acctBucket, 600);
+            }
+            usleep(250000);
+
             set_flash('error', 'Username atau password salah.');
             header('Location: ../login.php');
             exit;
         }
     } catch (Exception $e) {
-        set_flash('error', 'Terjadi kesalahan sistem: ' . $e->getMessage());
+        set_flash('error', handle_server_error($e, 'Terjadi kesalahan sistem saat login. Silakan coba lagi.'));
         header('Location: ../login.php');
         exit;
     }
@@ -71,11 +113,24 @@ if ($action === 'login') {
     $username = trim($_POST['username'] ?? '');
     $password = $_POST['password'] ?? '';
 
+    $clientIp = get_client_ip();
+    $regBucket = 'register_ip:' . $clientIp;
+    $regLimit = rate_limit_check($regBucket, 5, 900);
+    if (!$regLimit['allowed']) {
+        render_rate_limit_response(
+            $regLimit['retry_after'],
+            '../register.php',
+            'Terlalu banyak percobaan pendaftaran dari alamat IP Anda. Silakan coba lagi nanti.'
+        );
+    }
+
     if (empty($fullName) || strlen($username) < 3 || strlen($password) < 6) {
         set_flash('error', 'Isi nama lengkap, username minimal 3 karakter, dan password minimal 6 karakter.');
         header('Location: ../register.php');
         exit;
     }
+
+    rate_limit_hit($regBucket, 900);
 
     try {
         $checkStmt = $pdo->prepare("SELECT id FROM users WHERE LOWER(username) = LOWER(?) LIMIT 1");
@@ -86,12 +141,14 @@ if ($action === 'login') {
             exit;
         }
 
+        $hashedPassword = password_hash($password, PASSWORD_DEFAULT);
         $insertStmt = $pdo->prepare("INSERT INTO users (username, password, role, full_name) VALUES (?, ?, 'user', ?)");
-        $insertStmt->execute([$username, $password, $fullName]);
+        $insertStmt->execute([$username, $hashedPassword, $fullName]);
         $newUserId = (int)$pdo->lastInsertId();
 
         // Pakai session ID baru biar aman dari session fixation
         session_regenerate_id(true);
+        unset($_SESSION['csrf_token']);
         $_SESSION['user'] = [
             'id'           => $newUserId,
             'username'     => $username,
@@ -104,7 +161,7 @@ if ($action === 'login') {
         header('Location: ../index.php#home');
         exit;
     } catch (Exception $e) {
-        set_flash('error', 'Gagal mendaftar: ' . $e->getMessage());
+        set_flash('error', handle_server_error($e, 'Gagal mendaftar. Silakan coba lagi.'));
         header('Location: ../register.php');
         exit;
     }

@@ -33,15 +33,16 @@ if (isset($pdo)) {
     }
 }
 
-$today = date('Y-m-d');
+$now = new DateTimeImmutable('now', new DateTimeZone('Asia/Jakarta'));
 $upcomingOrders = [];
 $historyOrders = [];
 
 foreach ($orders as $order) {
-    if ($order['event_date'] >= $today) {
-        $upcomingOrders[] = $order;
-    } else {
+    $isPassed = is_event_passed($order['event_date'] ?? null, $order['event_time'] ?? null, $now);
+    if ($isPassed || in_array($order['status'] ?? '', ['dibatalkan', 'terpakai'], true)) {
         $historyOrders[] = $order;
+    } else {
+        $upcomingOrders[] = $order;
     }
 }
 
@@ -101,10 +102,15 @@ $renderTicketCard = static function (array $order, bool $isHistory = false): str
                     <dt>Dipesan</dt>
                     <dd><?= date('d M Y, H:i', strtotime($order['purchased_at'])) ?></dd>
                 </div>
-                <?php if (!empty($order['ticket_codes'])): ?>
+                <?php if (in_array($status, ['berhasil', 'terpakai'], true) && !empty($order['ticket_codes'])): ?>
                     <div class="my-ticket-detail" style="grid-column: 1 / -1;">
                         <dt>Kode E-Tiket</dt>
                         <dd><code><?= htmlspecialchars($order['ticket_codes']) ?></code></dd>
+                    </div>
+                <?php elseif ($status === 'menunggu'): ?>
+                    <div class="my-ticket-detail" style="grid-column: 1 / -1;">
+                        <dt>Kode E-Tiket</dt>
+                        <dd style="color: var(--muted);">Kode e-tiket terbit setelah pembayaran diverifikasi penyelenggara.</dd>
                     </div>
                 <?php endif; ?>
             </dl>

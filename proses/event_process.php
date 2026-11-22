@@ -4,10 +4,44 @@ require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../includes/auth_check.php';
 require_once __DIR__ . '/../includes/functions.php';
 
+if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+    http_response_code(405);
+    header('Allow: POST');
+    die('Metode tidak diizinkan.');
+}
+
+function cleanup_unused_event_image(PDO $pdo, ?string $filename): void
+{
+    if ($filename === null) {
+        return;
+    }
+    $clean = basename(trim($filename));
+    if ($clean === '' || $clean === '.' || $clean === '..') {
+        return;
+    }
+
+    $stmtEvt = $pdo->prepare("SELECT COUNT(*) FROM events WHERE image_path = ?");
+    $stmtEvt->execute([$clean]);
+    if ((int)$stmtEvt->fetchColumn() > 0) {
+        return;
+    }
+
+    $stmtApp = $pdo->prepare("SELECT COUNT(*) FROM applications WHERE image_path = ?");
+    $stmtApp->execute([$clean]);
+    if ((int)$stmtApp->fetchColumn() > 0) {
+        return;
+    }
+
+    $path = __DIR__ . '/../uploads/events/' . $clean;
+    if (is_file($path)) {
+        @unlink($path);
+    }
+}
+
 $pdo = get_db();
 $currentUser = require_login('../login.php');
 
-$action = $_GET['action'] ?? ($_POST['action'] ?? '');
+$action = $_POST['action'] ?? '';
 $redirectTarget = $currentUser['role'] === 'admin' ? '../admin.php' : '../organizer.php';
 
 if ($action === 'create') {
@@ -60,7 +94,7 @@ if ($action === 'create') {
         if (!empty($imgResult['uploaded_new']) && !empty($imgResult['filename'])) {
             @unlink(__DIR__ . '/../uploads/events/' . basename($imgResult['filename']));
         }
-        set_flash('error', 'Gagal menambahkan event: ' . $e->getMessage());
+        set_flash('error', handle_server_error($e, 'Gagal menambahkan event. Silakan coba lagi.'));
         header('Location: ../organizer.php');
         exit;
     }
@@ -126,6 +160,10 @@ if ($action === 'create') {
             $eventId
         ]);
 
+        if (!empty($imgResult['uploaded_new']) && !empty($existingImg) && basename(trim((string)$existingImg)) !== basename(trim((string)$imgResult['filename']))) {
+            cleanup_unused_event_image($pdo, $existingImg);
+        }
+
         set_flash('success', 'Perubahan event "' . $name . '" berhasil disimpan!');
         header("Location: {$redirectTarget}");
         exit;
@@ -133,7 +171,7 @@ if ($action === 'create') {
         if (!empty($imgResult['uploaded_new']) && !empty($imgResult['filename'])) {
             @unlink(__DIR__ . '/../uploads/events/' . basename($imgResult['filename']));
         }
-        set_flash('error', 'Gagal menyimpan perubahan event: ' . $e->getMessage());
+        set_flash('error', handle_server_error($e, 'Gagal menyimpan perubahan event. Silakan coba lagi.'));
         header("Location: {$redirectTarget}");
         exit;
     }
@@ -141,7 +179,7 @@ if ($action === 'create') {
 } elseif ($action === 'delete') {
     require_role(['organizer', 'admin'], '../login.php');
 
-    $rawEventId = $_GET['id'] ?? ($_POST['event_id'] ?? '');
+    $rawEventId = $_POST['event_id'] ?? '';
     $eventId = filter_var($rawEventId, FILTER_VALIDATE_INT) ?: 0;
 
     if ($eventId <= 0) {
@@ -172,11 +210,15 @@ if ($action === 'create') {
         $del = $pdo->prepare("DELETE FROM events WHERE id = ?");
         $del->execute([$eventId]);
 
+        if (!empty($event['image_path'])) {
+            cleanup_unused_event_image($pdo, $event['image_path']);
+        }
+
         set_flash('success', 'Event "' . $event['name'] . '" telah berhasil dihapus.');
         header("Location: {$redirectTarget}");
         exit;
     } catch (Exception $e) {
-        set_flash('error', 'Gagal menghapus event: ' . $e->getMessage());
+        set_flash('error', handle_server_error($e, 'Gagal menghapus event. Silakan coba lagi.'));
         header("Location: {$redirectTarget}");
         exit;
     }
@@ -208,11 +250,15 @@ if ($action === 'create') {
         $order = $stmt->fetch();
 
         if (!$order || (int)$order['owner_id'] !== (int)$currentUser['id']) {
-            throw new Exception('Anda tidak memiliki wewenang mengelola order ini.');
+            throw new DomainException('Anda tidak memiliki wewenang mengelola order ini.');
         }
 
-        // Balikin kuota tiket hanya kalau status sebelumnya belum dibatalkan
-        if ($newStatus === 'dibatalkan' && $order['status'] !== 'dibatalkan') {
+        if ($order['status'] !== 'menunggu') {
+            throw new DomainException('Hanya pesanan berstatus menunggu yang dapat diproses.');
+        }
+
+        // Balikin kuota tiket hanya kalau order dibatalkan
+        if ($newStatus === 'dibatalkan') {
             $restore = $pdo->prepare("UPDATE events SET slots = slots + ? WHERE id = ?");
             $restore->execute([$order['quantity'], $order['evt_id']]);
         }
@@ -234,7 +280,7 @@ if ($action === 'create') {
         if ($pdo->inTransaction()) {
             $pdo->rollBack();
         }
-        set_flash('error', 'Gagal memperbarui status order: ' . $e->getMessage());
+        set_flash('error', handle_server_error($e, 'Gagal memperbarui status order. Silakan coba lagi.'));
         header('Location: ../organizer.php');
         exit;
     }

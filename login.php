@@ -20,6 +20,8 @@ require_once __DIR__ . '/includes/header.php';
         <p class="login-description">Masuk untuk melanjutkan aktivitasmu di Tiketin.</p>
         
         <form id="loginForm" action="proses/auth_process.php?action=login" method="POST">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="login" />
             <div class="login-field">
                 <label for="username">Username</label>
                 <input id="username" name="username" type="text" autocomplete="username" required autofocus />
@@ -34,6 +36,7 @@ require_once __DIR__ . '/includes/header.php';
 
         <p class="auth-switch">Belum punya akun? <a href="register.php">Daftar sekarang</a></p>
 
+        <?php if (defined('APP_ENV') && APP_ENV === 'local'): ?>
         <details class="demo-accounts" open>
             <summary>Akun Demo Tersedia</summary>
             <p>
@@ -42,6 +45,7 @@ require_once __DIR__ . '/includes/header.php';
                 • <strong>User</strong>: <code>pengunjung</code> / <code>user123</code>
             </p>
         </details>
+        <?php endif; ?>
     </section>
 </main>
 

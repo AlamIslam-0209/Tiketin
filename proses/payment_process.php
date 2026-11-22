@@ -4,16 +4,27 @@ require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../includes/auth_check.php';
 require_once __DIR__ . '/../includes/functions.php';
 
+if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+    http_response_code(405);
+    header('Allow: POST');
+    die('Metode tidak diizinkan.');
+}
+
 $pdo = get_db();
 $currentUser = require_login('../login.php');
 require_role('organizer', '../login.php');
 
-$action = $_GET['action'] ?? ($_POST['action'] ?? '');
+$action = $_POST['action'] ?? '';
 
 if ($action === 'add') {
     $bankName = trim($_POST['bank_name'] ?? '');
     $customBank = trim($_POST['custom_bank'] ?? '');
-    if ($bankName === 'Lainnya' && !empty($customBank)) {
+    if ($bankName === 'Lainnya') {
+        if ($customBank === '') {
+            set_flash('error', 'Harap isi nama bank kustom saat memilih Bank Lainnya.');
+            header('Location: ../organizer.php#rekeningSection');
+            exit;
+        }
         $bankName = $customBank;
     }
 
@@ -42,13 +53,13 @@ if ($action === 'add') {
         header('Location: ../organizer.php#rekeningSection');
         exit;
     } catch (Exception $e) {
-        set_flash('error', 'Gagal menyimpan rekening: ' . $e->getMessage());
+        set_flash('error', handle_server_error($e, 'Gagal menyimpan rekening. Silakan coba lagi.'));
         header('Location: ../organizer.php#rekeningSection');
         exit;
     }
 
 } elseif ($action === 'delete') {
-    $rawPayId = $_GET['id'] ?? ($_POST['id'] ?? '');
+    $rawPayId = $_POST['id'] ?? '';
     $paymentId = filter_var($rawPayId, FILTER_VALIDATE_INT) ?: 0;
 
     if ($paymentId <= 0) {
@@ -70,7 +81,7 @@ if ($action === 'add') {
         header('Location: ../organizer.php#rekeningSection');
         exit;
     } catch (Exception $e) {
-        set_flash('error', 'Gagal menghapus rekening: ' . $e->getMessage());
+        set_flash('error', handle_server_error($e, 'Gagal menghapus rekening. Silakan coba lagi.'));
         header('Location: ../organizer.php#rekeningSection');
         exit;
     }

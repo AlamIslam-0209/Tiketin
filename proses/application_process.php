@@ -4,10 +4,16 @@ require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../includes/auth_check.php';
 require_once __DIR__ . '/../includes/functions.php';
 
+if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+    http_response_code(405);
+    header('Allow: POST');
+    die('Metode tidak diizinkan.');
+}
+
 $pdo = get_db();
 $currentUser = require_login('../login.php');
 
-$action = $_GET['action'] ?? ($_POST['action'] ?? '');
+$action = $_POST['action'] ?? '';
 
 if ($action === 'apply') {
     require_role('user', '../login.php');
@@ -86,7 +92,7 @@ if ($action === 'apply') {
         if (!empty($imgResult['uploaded_new']) && !empty($imgResult['filename'])) {
             @unlink(__DIR__ . '/../uploads/events/' . basename($imgResult['filename']));
         }
-        set_flash('error', 'Gagal mengirimkan pengajuan: ' . $e->getMessage());
+        set_flash('error', handle_server_error($e, 'Gagal mengirimkan pengajuan. Silakan coba lagi.'));
         header('Location: ../apply.php');
         exit;
     }
@@ -118,7 +124,7 @@ if ($action === 'apply') {
         $app = $stmt->fetch();
 
         if (!$app || $app['status'] !== 'pending') {
-            throw new Exception('Pengajuan tidak ditemukan atau sudah diproses.');
+            throw new DomainException('Pengajuan tidak ditemukan atau sudah diproses.');
         }
 
         if ($decision === 'approved') {
@@ -162,7 +168,7 @@ if ($action === 'apply') {
         if ($pdo->inTransaction()) {
             $pdo->rollBack();
         }
-        set_flash('error', 'Gagal memproses keputusan: ' . $e->getMessage());
+        set_flash('error', handle_server_error($e, 'Gagal memproses keputusan. Silakan coba lagi.'));
         header('Location: ../admin.php');
         exit;
     }

@@ -163,20 +163,25 @@ function get_db(): PDO
 
         try {
             $pdo = new PDO($dsn, DB_USER, DB_PASS, $options);
-            ensure_event_image_schema($pdo);
         } catch (PDOException $e) {
-            $msg = "Gagal terhubung ke database MySQL (" . APP_ENV . "): " . $e->getMessage();
-            $msg .= "\nPastikan MySQL di XAMPP Control Panel sudah dalam status START dan database '" . DB_NAME . "' sudah dibuat.";
-            $msg .= "\nTips: Anda dapat menyesuaikan konfigurasi database di file .env.";
+            error_log('[Tiketin DB] ' . $e->getMessage());
+
+            $devMsg = "Gagal terhubung ke database MySQL (" . APP_ENV . "): " . $e->getMessage();
+            $devMsg .= "\nPastikan MySQL di XAMPP Control Panel sudah dalam status START dan database '" . DB_NAME . "' sudah dibuat.";
+            $devMsg .= "\nTips: Anda dapat menyesuaikan konfigurasi database di file .env.";
 
             if (php_sapi_name() === 'cli') {
-                throw new Exception($msg);
-            } else {
-                die("<div style='font-family:sans-serif;padding:20px;background:#fee2e2;border:1px solid #ef4444;color:#991b1b;border-radius:8px;max-width:600px;margin:40px auto;line-height:1.5;'>
-                    <h3 style='margin-top:0;'>Terjadi Kesalahan Koneksi Database</h3>
-                    <p style='white-space:pre-line;'>" . htmlspecialchars($msg) . "</p>
-                </div>");
+                throw new Exception($devMsg);
             }
+
+            $publicMsg = (APP_ENV === 'production')
+                ? 'Tidak dapat terhubung ke server database saat ini. Silakan coba beberapa saat lagi.'
+                : $devMsg;
+
+            die("<div style='font-family:sans-serif;padding:20px;background:#fee2e2;border:1px solid #ef4444;color:#991b1b;border-radius:8px;max-width:600px;margin:40px auto;line-height:1.5;'>
+                <h3 style='margin-top:0;'>Terjadi Kesalahan Koneksi Database</h3>
+                <p style='white-space:pre-line;'>" . htmlspecialchars($publicMsg, ENT_QUOTES, 'UTF-8') . "</p>
+            </div>");
         }
     }
 
